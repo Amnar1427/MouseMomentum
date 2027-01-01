@@ -416,7 +416,9 @@ pub fn run_settings_window() -> i32 {
                         }
                     }
                     IpcMessage::OpenFolder => {
-                        let dir_w = wide(&MomentumConfig::exe_dir().to_string_lossy());
+                        let dir = MomentumConfig::config_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        let dir_w = wide(&dir.to_string_lossy());
                         let op_w = wide("open");
                         let _ = ShellExecuteW(
                             hwnd,

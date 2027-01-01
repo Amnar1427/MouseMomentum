@@ -220,12 +220,33 @@ impl MomentumConfig {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
+    pub fn config_dir() -> PathBuf {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let trimmed = local.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("MouseMomentum");
+            }
+        }
+        Self::exe_dir()
+    }
+
     pub fn ini_path() -> PathBuf {
-        Self::exe_dir().join("MouseMomentum.ini")
+        Self::config_dir().join("MouseMomentum.ini")
     }
 
     pub fn load() -> Self {
-        Self::load_from_file(&Self::ini_path())
+        let target = Self::ini_path();
+        if !target.exists() {
+            let legacy = Self::exe_dir().join("MouseMomentum.ini");
+            if legacy != target && legacy.exists() {
+                let cfg = Self::load_from_file(&legacy);
+                if cfg.save_to_file(&target) {
+                    let _ = fs::remove_file(&legacy);
+                }
+                return cfg;
+            }
+        }
+        Self::load_from_file(&target)
     }
 
     pub fn load_from_file(path: &Path) -> Self {

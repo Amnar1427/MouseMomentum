@@ -36,7 +36,7 @@ A lightweight (~772 KB), portable native **Rust** utility for Windows 11 that ad
 ## Privacy & Footprint
 
 - Single portable executable (~772 KB), zero telemetry, zero network calls.
-- Settings are stored locally in `MouseMomentum.ini` right next to `MouseMomentum.exe`.
+- Settings are stored locally in `%LOCALAPPDATA%\MouseMomentum\MouseMomentum.ini` (automatically migrates any legacy `MouseMomentum.ini` next to the `.exe`).
 - WebView2 user data is stored strictly under `%LOCALAPPDATA%\MouseMomentum\WebView2`.
 
 ## Building from Source
