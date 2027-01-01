@@ -1,4 +1,5 @@
 use crate::config::{is_startup_enabled, set_startup_enabled, MomentumConfig};
+use crate::process_helper::ProcessHelper;
 use crate::trail_overlay::TrailOverlay;
 use crate::win32_hooks::{
     get_dpi_scale_for_point, register_raw_mouse, set_global_engine, try_read_raw_mouse_delta,
@@ -58,6 +59,7 @@ const ID_EXIT: usize = 502;
 struct TrayState {
     hwnd: HWND,
     engine: Arc<MotionEngine>,
+    proc_helper: ProcessHelper,
     trail: TrailOverlay,
     icon_active: HICON,
     icon_paused: HICON,
@@ -122,6 +124,7 @@ pub fn run_tray_app() -> i32 {
         let mut state = Box::new(TrayState {
             hwnd,
             engine: Arc::clone(&engine),
+            proc_helper: ProcessHelper::new(),
             trail,
             icon_active,
             icon_paused,
@@ -230,28 +233,30 @@ fn on_ui_timer(st: &mut TrayState) {
         let mut inner = st.engine.state.0.lock().unwrap();
         let enabled = inner.config.enabled;
         let cfg = inner.config.clone();
-        if need_refresh && enabled {
-            let fs = cfg.pause_in_fullscreen && inner.proc_helper.is_fullscreen_active();
-            let under = inner.proc_helper.get_process_at_point(pt);
-            let fg_name = inner.proc_helper.get_foreground_process();
-            let susp = fs
-                || inner.proc_helper.is_excluded(&under, &cfg)
-                || inner.proc_helper.is_excluded(&fg_name, &cfg);
-            st.engine.suspended_all.store(susp, Ordering::Relaxed);
-            st.engine
-                .dpi_scale_bits
-                .store((get_dpi_scale_for_point(pt) as f32).to_bits(), Ordering::Relaxed);
-            st.last_fg = fg;
-            st.last_refresh = Some(Instant::now());
-        } else if !enabled {
-            st.engine.suspended_all.store(true, Ordering::Relaxed);
-        }
-
         let brk = std::mem::take(&mut inner.pending_break_trail);
         let pts = std::mem::take(&mut inner.pending_trail_pts);
         let rips = std::mem::take(&mut inner.pending_ripples);
         (enabled, cfg, brk, pts, rips)
     };
+
+    // Perform all Win32 queries strictly OUTSIDE the mutex lock to prevent re-entrant
+    // WH_MOUSE_LL self-deadlock via WindowFromPoint -> WM_NCHITTEST.
+    if need_refresh && enabled {
+        let fs = cfg_draw.pause_in_fullscreen && st.proc_helper.is_fullscreen_active();
+        let under = st.proc_helper.get_process_at_point(pt);
+        let fg_name = st.proc_helper.get_foreground_process();
+        let susp = fs
+            || st.proc_helper.is_excluded(&under, &cfg_draw)
+            || st.proc_helper.is_excluded(&fg_name, &cfg_draw);
+        st.engine.suspended_all.store(susp, Ordering::Relaxed);
+        st.engine
+            .dpi_scale_bits
+            .store((get_dpi_scale_for_point(pt) as f32).to_bits(), Ordering::Relaxed);
+        st.last_fg = fg;
+        st.last_refresh = Some(Instant::now());
+    } else if !enabled {
+        st.engine.suspended_all.store(true, Ordering::Relaxed);
+    }
 
     if !enabled {
         if st.trail.has_visuals() {

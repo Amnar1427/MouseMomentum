@@ -1,6 +1,5 @@
 use crate::config::MomentumConfig;
 use crate::physics::{Bounds, MomentumPhysics, OneEuroFilter2D, ScrollMomentum};
-use crate::process_helper::ProcessHelper;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -42,7 +41,6 @@ pub struct SharedMotionState {
     pub pending_break_trail: bool,
     pub pending_trail_pts: Vec<(f32, f32)>,
     pub pending_ripples: Vec<(f32, f32)>,
-    pub proc_helper: ProcessHelper,
 }
 
 pub struct MotionEngine {
@@ -224,7 +222,6 @@ impl MotionEngine {
             pending_break_trail: false,
             pending_trail_pts: Vec::new(),
             pending_ripples: Vec::new(),
-            proc_helper: ProcessHelper::new(),
         };
 
         let state = Arc::new((Mutex::new(shared), Condvar::new()));
@@ -566,21 +563,13 @@ unsafe extern "system" fn mouse_hook_proc(ncode: i32, wparam: WPARAM, lparam: LP
     if msg == WM_MOUSEWHEEL {
         let ctrl_down = is_key_down(VK_CONTROL.0);
         let delta = ((info.mouseData >> 16) as u16) as i16 as i32;
-        if delta != 0 && !ctrl_down {
+        if delta != 0 && !ctrl_down && !eng.suspended_all.load(Ordering::Relaxed) {
             let mut wake = false;
-            {
-                let mut st = eng.state.0.lock().unwrap();
-                let cfg = st.config.clone();
-                if cfg.enabled && cfg.smooth_scroll_enabled {
-                    let fs = cfg.pause_in_fullscreen && st.proc_helper.is_fullscreen_active();
-                    let under = st.proc_helper.get_process_at_point(info.pt);
-                    let fg = st.proc_helper.get_foreground_process();
-                    let excl = st.proc_helper.is_excluded(&under, &cfg)
-                        || st.proc_helper.is_excluded(&fg, &cfg);
-                    if !fs && !excl {
-                        st.scroll.add_wheel_impulse(delta, cfg.scroll_strength);
-                        wake = true;
-                    }
+            if let Ok(mut st) = eng.state.0.try_lock() {
+                if st.config.enabled && st.config.smooth_scroll_enabled {
+                    let strength = st.config.scroll_strength;
+                    st.scroll.add_wheel_impulse(delta, strength);
+                    wake = true;
                 }
             }
             if wake {
@@ -592,12 +581,13 @@ unsafe extern "system" fn mouse_hook_proc(ncode: i32, wparam: WPARAM, lparam: LP
     }
 
     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
-        let mut st = eng.state.0.lock().unwrap();
-        if st.config.enabled && st.config.brake_on_click {
-            st.physics.stop_immediately();
-            st.jitter.clear();
-            st.flick_pending = false;
-            st.has_last_raw_pt = false;
+        if let Ok(mut st) = eng.state.0.try_lock() {
+            if st.config.enabled && st.config.brake_on_click {
+                st.physics.stop_immediately();
+                st.jitter.clear();
+                st.flick_pending = false;
+                st.has_last_raw_pt = false;
+            }
         }
         return CallNextHookEx(hhk, ncode, wparam, lparam);
     }
@@ -613,8 +603,7 @@ unsafe extern "system" fn mouse_hook_proc(ncode: i32, wparam: WPARAM, lparam: LP
         let mut wake = false;
         let mut consume = false;
 
-        {
-            let mut st = eng.state.0.lock().unwrap();
+        if let Ok(mut st) = eng.state.0.try_lock() {
             if !st.config.enabled {
                 return CallNextHookEx(hhk, ncode, wparam, lparam);
             }
